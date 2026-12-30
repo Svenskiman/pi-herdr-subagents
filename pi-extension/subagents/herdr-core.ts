@@ -71,9 +71,18 @@ export function createCoreBackend(): TerminalBackend {
       }
     },
     async launch(request) {
+      // Show the child in the Herdr app: the app places any live terminal
+      // labelled herdr.space (new unselected tab in that space).
+      const place: string[] = [];
+      if (parent) {
+        try {
+          const space = JSON.parse(run(["get", parent, "--json"]))?.labels?.["herdr.space"];
+          if (typeof space === "string" && space) place.push("--label", `herdr.space=${space}`);
+        } catch {}
+      }
       const output = run([
         "run", "--json", "--bg", "--no-notify", "--no-parent", "--outlive-parent", "--cwd", request.cwd,
-        "--label", `name=${request.name}`, "--label", `task=${request.task}`,
+        "--label", `name=${request.name}`, "--label", `task=${request.task}`, ...place,
         "bash", request.scriptPath,
       ]);
       return parseTerminal(output).address;
