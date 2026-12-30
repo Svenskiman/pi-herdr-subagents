@@ -84,7 +84,7 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
   const sessionPath = first.details.sessionFile;
   assert.ok(sessionPath);
   assert.ok(sessionPath.startsWith(`${agentDir}/sessions/`), "spawn returns the physical session path");
-  assert.equal(readFileSync(`${observed}.run`, "utf8").trim(), "__SUBAGENT_DONE_0__");
+  assert.match(readFileSync(`${observed}.run`, "utf8").trim(), /^__SUBAGENT_DONE_[0-9a-f]{12}_0__$/);
   const override = await call("subagent", { name: "Override", agent: "policy-fixture", tools: "bash", task: "fixture" });
   rmSync(agent);
   shutdown();

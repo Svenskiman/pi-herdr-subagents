@@ -2,6 +2,13 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 
 const ABORT_MESSAGE = "Aborted while waiting for subagent to finish";
 const TERMINAL_SENTINEL = /__SUBAGENT_DONE_(\d+)__/;
+const SENTINEL_LITERAL = "echo '__SUBAGENT_DONE_'$?'__'";
+
+/** Make a command's exit marker unique to this run, so text that merely
+ * appears on screen (a file, a diff, test output) cannot end the run. */
+export function withSentinelToken(command: string, token: string): string {
+  return command.split(SENTINEL_LITERAL).join(`echo '__SUBAGENT_DONE_${token}_'$?'__'`);
+}
 
 export interface CompletionResult {
   reason: "done" | "ping" | "sentinel" | "error";
@@ -23,6 +30,8 @@ export interface CompletionOptions {
   ) => void;
   sessionFile?: string;
   sentinelFile?: string;
+  /** Per-run token embedded in the exit marker. Without it the legacy marker is matched. */
+  sentinelToken?: string;
   onTick?: (elapsedSeconds: number) => void;
 }
 
@@ -88,8 +97,9 @@ function consumeExitSidecar(sessionFile: string | undefined): CompletionResult |
   }
 }
 
-function terminalExitCode(screen: string): number | null {
-  const match = screen.match(TERMINAL_SENTINEL);
+function terminalExitCode(screen: string, token?: string): number | null {
+  const pattern = token ? new RegExp(`__SUBAGENT_DONE_${token}_(\\d+)__`) : TERMINAL_SENTINEL;
+  const match = screen.match(pattern);
   return match ? Number.parseInt(match[1], 10) : null;
 }
 
@@ -117,7 +127,7 @@ async function waitForDisappearanceArtifacts(
     const result = completionArtifact(options);
     if (result) return result;
     try {
-      const exitCode = terminalExitCode(await options.readTerminalTail());
+      const exitCode = terminalExitCode(await options.readTerminalTail(), options.sentinelToken);
       if (exitCode !== null) return { reason: "sentinel", exitCode };
     } catch {}
   }
@@ -157,7 +167,7 @@ export async function waitForCompletion(
     }
 
     try {
-      const exitCode = terminalExitCode(await options.readTerminalTail());
+      const exitCode = terminalExitCode(await options.readTerminalTail(), options.sentinelToken);
       if (exitCode !== null) return { reason: "sentinel", exitCode };
     } catch {
       // Terminal reads are only sentinel/output probes; Herdr status is polled

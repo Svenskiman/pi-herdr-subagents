@@ -65,7 +65,7 @@ import subagentDoneExtension, {
   findLatestAssistantError,
   buildCompletionSidecar,
 } from "../pi-extension/subagents/subagent-done.ts";
-import { interpretExitSidecar, waitForCompletion } from "../pi-extension/subagents/completion.ts";
+import { interpretExitSidecar, waitForCompletion, withSentinelToken } from "../pi-extension/subagents/completion.ts";
 import {
   createLifecycle,
   lifecycleTransition,
@@ -1885,6 +1885,33 @@ describe("completion.ts", () => {
       readTerminalTail: async () => "output\n__SUBAGENT_DONE_17__\n",
     });
     assert.deepEqual(result, { reason: "sentinel", exitCode: 17 });
+  });
+
+  it("ignores a legacy marker on screen when the run has its own token", async () => {
+    const screens = ["a diff showing __SUBAGENT_DONE_0__ in a test file\n", "done\n__SUBAGENT_DONE_ab12cd_3__\n"];
+    const result = await waitForCompletion(new AbortController().signal, {
+      intervalMs: 1,
+      sentinelToken: "ab12cd",
+      readTerminalTail: async () => screens.shift() ?? "",
+    });
+    assert.deepEqual(result, { reason: "sentinel", exitCode: 3 });
+  });
+
+  it("ignores another run's token", async () => {
+    const screens = ["__SUBAGENT_DONE_ffffff_0__\n", "__SUBAGENT_DONE_ab12cd_0__\n"];
+    const reads: string[] = [];
+    const result = await waitForCompletion(new AbortController().signal, {
+      intervalMs: 1,
+      sentinelToken: "ab12cd",
+      readTerminalTail: async () => { const s = screens.shift() ?? ""; reads.push(s); return s; },
+    });
+    assert.deepEqual(result, { reason: "sentinel", exitCode: 0 });
+    assert.equal(reads.length, 2);
+  });
+
+  it("embeds the token in every exit marker of a command", () => {
+    const command = withSentinelToken("pi --x; echo '__SUBAGENT_DONE_'$?'__'", "ab12cd");
+    assert.equal(command, "pi --x; echo '__SUBAGENT_DONE_ab12cd_'$?'__'");
   });
 
   it("returns when an external sentinel file appears", async () => {

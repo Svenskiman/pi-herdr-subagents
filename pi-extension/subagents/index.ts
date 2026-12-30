@@ -26,7 +26,8 @@ import {
   readPaneAsync,
   inspectPane,
 } from "./terminal.ts";
-import { waitForCompletion } from "./completion.ts";
+import { waitForCompletion, withSentinelToken } from "./completion.ts";
+import { randomBytes } from "node:crypto";
 import {
   buildAuthenticatedModelCatalog,
   resolveRuntimePlan,
@@ -586,6 +587,8 @@ interface RunningSubagent {
   abortController?: AbortController;
   cli?: string;
   sentinelFile?: string;
+  /** Per-run token in the terminal exit marker. */
+  sentinelToken?: string;
   /**
    * Optional legacy status snapshot retained only for hydrating pre-lifecycle
    * runtime entries after /reload. Live observation uses `lifecycle` only.
@@ -1200,6 +1203,7 @@ async function launchSubagent(
   const roleBlock = identity && !identityInSystemPrompt ? `\n\n${identity}` : "";
   const effectiveModel = driver.formatModel(runtimePlan);
 
+  const sentinelToken = randomBytes(6).toString("hex");
   const built = driver.buildCommand({
     params: { ...params, id },
     agentDefs,
@@ -1242,7 +1246,7 @@ async function launchSubagent(
     task: params.task,
     cwd: targetCwdForSession,
     layout: resolveSubagentLayout(),
-    command: built.command,
+    command: withSentinelToken(built.command, sentinelToken),
     scriptPath: launchScriptFile,
     preamble: built.launchScriptPreamble?.join("\n"),
   });
@@ -1258,6 +1262,7 @@ async function launchSubagent(
     launchScriptFile,
     cli: built.cli,
     sentinelFile: built.sentinelFile,
+    sentinelToken,
     interactive: effectiveInteractive,
     runtimePlan,
     activityFile: driver.hasActivitySnapshots ? activityFile : undefined,
@@ -1286,6 +1291,7 @@ async function watchSubagent(
       intervalMs: 1000,
       sessionFile,
       sentinelFile: running.sentinelFile,
+      sentinelToken: running.sentinelToken,
       readTerminalTail: () => readPaneAsync(surface, 5),
       inspectPane: async () => inspectPane(surface),
       onPaneInspection: (inspection: PaneInspection, observedAt: number) => {
@@ -1984,7 +1990,8 @@ export default function subagentsExtension(pi: ExtensionAPI) {
         }
         const resumeEnvPrefix = resumeEnvParts.join(" ") + " ";
 
-        const command = `${resumeEnvPrefix}${parts.join(" ")}; echo '__SUBAGENT_DONE_'$?'__'`;
+        const sentinelToken = randomBytes(6).toString("hex");
+        const command = withSentinelToken(`${resumeEnvPrefix}${parts.join(" ")}; echo '__SUBAGENT_DONE_'$?'__'`, sentinelToken);
         const launchScriptFile = join(
           artifactDir,
           "subagent-scripts",
@@ -2014,6 +2021,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
           sessionFile: sessionPath,
           launchScriptFile,
           activityFile,
+          sentinelToken,
           interactive,
           runtimePlan: undefined,
           lifecycle: createLifecycle(startTime),
