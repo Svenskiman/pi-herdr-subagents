@@ -81,7 +81,7 @@ export function createCoreBackend(): TerminalBackend {
         } catch {}
       }
       const output = run([
-        "run", "--json", "--bg", "--no-notify", "--no-parent", "--outlive-parent", "--cwd", request.cwd,
+        "run", "--json", "--bg", "--no-notify", ...(parent ? ["--parent", parent] : ["--no-parent"]), "--outlive-parent", "--cwd", request.cwd,
         "--label", `name=${request.name}`, "--label", `task=${request.task}`, ...place,
         "bash", request.scriptPath,
       ]);
