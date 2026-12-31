@@ -172,8 +172,10 @@ export class PiHarnessDriver implements HarnessDriver {
     }
 
     const directPrompt = taskDelivery === "direct" && params.systemPrompt?.trim();
+    let writtenSystemPrompt: { path: string; mode: "replace" | "append" } | undefined;
     if (identity && (identityInSystemPrompt || directPrompt)) {
-      const flag = systemPromptMode === "replace" ? "--system-prompt" : "--append-system-prompt";
+      const mode = systemPromptMode === "replace" ? "replace" : "append";
+      const flag = mode === "replace" ? "--system-prompt" : "--append-system-prompt";
       const spTimestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const spSafeName = params.name
         .toLowerCase()
@@ -184,6 +186,7 @@ export class PiHarnessDriver implements HarnessDriver {
       const syspromptPath = join(artifactDir, `context/${spSafeName || "subagent"}-sysprompt-${spTimestamp}-${params.id}.md`);
       mkdirSync(dirname(syspromptPath), { recursive: true });
       writeFileSync(syspromptPath, identity, "utf8");
+      writtenSystemPrompt = { path: syspromptPath, mode };
       parts.push(flag, shellQuote(syspromptPath));
     }
 
@@ -255,6 +258,12 @@ export class PiHarnessDriver implements HarnessDriver {
         ...(agentDefs?.inheritSkills === false ? { inheritSkills: false } : {}),
         ...(agentDefs?.inheritSkills === false && effectiveSkills != null ? { skills: effectiveSkills } : {}),
         ...(params.agent ? { agent: params.agent } : {}),
+        ...(writtenSystemPrompt
+          ? { systemPromptPath: writtenSystemPrompt.path, systemPromptMode: writtenSystemPrompt.mode }
+          : {}),
+        ...(effectiveModel ? { model: effectiveModel } : {}),
+        ...(effectiveThinking ? { thinking: effectiveThinking } : {}),
+        ...(childCwd || effectiveCwd ? { cwd: childCwd || effectiveCwd } : {}),
       },
       sessionFile: subagentSessionFile,
       cli: "pi",

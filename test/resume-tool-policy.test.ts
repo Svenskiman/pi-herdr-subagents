@@ -38,7 +38,7 @@ test("Pi tool policy follows the saved session across repeated resumes", async (
   writeFileSync(join(root, "hc"), `#!/bin/bash
 set -eu
 case "$1" in
-  run) PI_DENY_TOOLS=fixture_terminal_only bash "\${!#}" > "$POLICY_LOG.run" 2>&1; echo '{"address":"fixture-child","state":"live"}' ;;
+  run) script="\${!#}"; printf '%s\n' "$script" >> "$POLICY_LOG.launch-scripts"; PI_DENY_TOOLS=fixture_terminal_only bash "$script" > "$POLICY_LOG.run" 2>&1; echo '{"address":"fixture-child","state":"live"}' ;;
   get) echo '{"address":"fixture-child","state":"finished"}' ;;
   --version|ls|rm) exit 0 ;;
   *) exit 1 ;;
@@ -65,7 +65,7 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
   const physicalRoot = realpathSync(root);
   const physicalAgentDir = realpathSync(agentDir);
   const agent = join(definitions, "policy-fixture.md");
-  writeFileSync(agent, "---\nname: policy-fixture\nsession-mode: lineage-only\ntools: read\ndeny-tools: fixture_read, fixture_write\nglobal-context: false\ninherit-skills: false\n---\n");
+  writeFileSync(agent, "---\nname: policy-fixture\nsession-mode: lineage-only\ntools: read\ndeny-tools: fixture_read, fixture_write\nglobal-context: false\ninherit-skills: false\nsystem-prompt: replace\n---\nPolicy fixture identity.\n");
   const parent = join(root, "parent.jsonl");
   writeFileSync(parent, '{"type":"session","version":3,"id":"parent"}\n');
   const ctx = {
@@ -89,6 +89,13 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
   assert.ok(sessionPath);
   assert.ok(sessionPath.startsWith(`${physicalAgentDir}/sessions/`), "spawn returns the physical session path");
   assert.match(readFileSync(`${observed}.run`, "utf8").trim(), /^__SUBAGENT_DONE_[0-9a-f]{12}_0__$/);
+  const savedPolicy = JSON.parse(readFileSync(`${sessionPath}.tool-policy.json`, "utf8"));
+  assert.equal(savedPolicy.systemPromptMode, "replace");
+  assert.equal(savedPolicy.cwd, root);
+  assert.ok(savedPolicy.systemPromptPath);
+  assert.ok(readFileSync(savedPolicy.systemPromptPath, "utf8").includes("Policy fixture identity."));
+  assert.ok(savedPolicy.model);
+  assert.ok(savedPolicy.thinking);
   const override = await call("subagent", { name: "Override", agent: "policy-fixture", tools: "bash", skills: "fixture-skill", task: "fixture" });
   rmSync(agent);
   shutdown();
@@ -98,6 +105,13 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
     const resumed = await call("subagent_resume", { name: "Renamed", sessionPath: path });
     assert.equal(resumed.details.status, "started");
   }
+  const launchScripts = () => readFileSync(`${observed}.launch-scripts`, "utf8").trimEnd().split("\n");
+  const lastLaunchScript = () => readFileSync(launchScripts().at(-1), "utf8");
+  const resumeScript = lastLaunchScript();
+  assert.ok(resumeScript.includes(`cd '${root}' &&`), resumeScript);
+  assert.ok(resumeScript.includes(`--system-prompt '${savedPolicy.systemPromptPath}'`), resumeScript);
+  assert.ok(resumeScript.includes(`--model '${savedPolicy.model}'`), resumeScript);
+  assert.ok(resumeScript.includes(`--thinking '${savedPolicy.thinking}'`), resumeScript);
   const launches = () => readFileSync(observed, "utf8").split("\n").slice(0, -1)
     .map(line => line.split(",").filter(Boolean).sort());
   assert.deepEqual(launches(), Array(5).fill(["fixture_read", "fixture_write"]));
@@ -147,4 +161,20 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
   const args = readFileSync(`${observed}.args`, "utf8").split("\n");
   assert.equal(args.filter(arg => arg === "--no-context-files").length, 7);
   assert.equal(args.filter(arg => arg === "--no-skills").length, 5);
+
+  // Records written before these optional fields retain the original resume command.
+  writeFileSync(`${sessionPath}.tool-policy.json`, JSON.stringify({
+    version: 2,
+    sessionPath,
+    denyTools: [],
+    toolAllowlist: null,
+  }));
+  const oldRecordResume = await call("subagent_resume", { sessionPath });
+  assert.equal(oldRecordResume.details.status, "started");
+  const oldRecordScript = lastLaunchScript();
+  assert.ok(!oldRecordScript.includes("cd "), oldRecordScript);
+  assert.ok(!oldRecordScript.includes("--model"), oldRecordScript);
+  assert.ok(!oldRecordScript.includes("--thinking"), oldRecordScript);
+  assert.ok(!oldRecordScript.includes("--system-prompt"), oldRecordScript);
+  assert.ok(!oldRecordScript.includes("--append-system-prompt"), oldRecordScript);
 });

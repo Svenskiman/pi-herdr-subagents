@@ -1954,6 +1954,12 @@ export default function subagentsExtension(pi: ExtensionAPI) {
         const entryCountBefore = getNewEntries(sessionPath, 0).length;
 
         const parts = buildPiSessionArgs(sessionPath, SUBAGENTS_DIR, policy.toolAllowlist, shellQuote);
+        if (policy.model) {
+          parts.push("--model", shellQuote(policy.model));
+        }
+        if (policy.thinking) {
+          parts.push("--thinking", shellQuote(policy.thinking));
+        }
 
         const sessionId = ctx.sessionManager.getSessionId();
         const artifactDir = getArtifactDir(ctx.sessionManager.getSessionDir(), sessionId);
@@ -1964,13 +1970,17 @@ export default function subagentsExtension(pi: ExtensionAPI) {
           parts.push("--no-context-files");
           parts.push(...buildPiProjectContextArgs({
             id,
-            cwd: ctx.cwd,
+            cwd: policy.cwd ?? ctx.cwd,
             artifactDir,
             shellQuote,
           }));
         }
         if (policy.inheritSkills === false && !policy.skills?.trim()) {
           parts.push("--no-skills");
+        }
+        if (policy.systemPromptPath && existsSync(policy.systemPromptPath)) {
+          const flag = policy.systemPromptMode === "replace" ? "--system-prompt" : "--append-system-prompt";
+          parts.push(flag, shellQuote(policy.systemPromptPath));
         }
 
         let resumeMsgFile: string | undefined;
@@ -2012,7 +2022,8 @@ export default function subagentsExtension(pi: ExtensionAPI) {
         const resumeEnvPrefix = resumeEnvParts.join(" ") + " ";
 
         const sentinelToken = randomBytes(6).toString("hex");
-        const command = withSentinelToken(`${resumeEnvPrefix}${parts.join(" ")}; echo '__SUBAGENT_DONE_'$?'__'`, sentinelToken);
+        const cdPrefix = policy.cwd ? `cd ${shellQuote(policy.cwd)} && ` : "";
+        const command = withSentinelToken(`${cdPrefix}${resumeEnvPrefix}${parts.join(" ")}; echo '__SUBAGENT_DONE_'$?'__'`, sentinelToken);
         const launchScriptFile = join(
           artifactDir,
           "subagent-scripts",

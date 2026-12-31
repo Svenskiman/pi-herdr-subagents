@@ -11,6 +11,13 @@ export interface PiToolPolicy {
   inheritSkills?: boolean;
   /** Skills explicitly supplied to the original launch, when inheritance was disabled. */
   skills?: string;
+  /** System prompt file written for the original launch, when one was used. */
+  systemPromptPath?: string;
+  systemPromptMode?: "replace" | "append";
+  model?: string;
+  thinking?: string;
+  /** Working directory used by the original child process. */
+  cwd?: string;
 }
 
 function validToolName(value: unknown): value is string {
@@ -46,6 +53,11 @@ export function readPiToolPolicy(sessionPath: string): PiToolPolicy {
     globalContext?: unknown;
     inheritSkills?: unknown;
     skills?: unknown;
+    systemPromptPath?: unknown;
+    systemPromptMode?: unknown;
+    model?: unknown;
+    thinking?: unknown;
+    cwd?: unknown;
   } | null;
   try {
     record = JSON.parse(readFileSync(recordPath, "utf8"));
@@ -64,7 +76,12 @@ export function readPiToolPolicy(sessionPath: string): PiToolPolicy {
     || (toolAllowlist !== null && (typeof toolAllowlist !== "string" || !toolAllowlist.split(",").every(validToolName)))
     || (record.globalContext !== undefined && typeof record.globalContext !== "boolean")
     || (record.inheritSkills !== undefined && typeof record.inheritSkills !== "boolean")
-    || (record.skills !== undefined && typeof record.skills !== "string")) {
+    || (record.skills !== undefined && typeof record.skills !== "string")
+    || (record.systemPromptPath !== undefined && typeof record.systemPromptPath !== "string")
+    || (record.systemPromptMode !== undefined && record.systemPromptMode !== "replace" && record.systemPromptMode !== "append")
+    || (record.model !== undefined && typeof record.model !== "string")
+    || (record.thinking !== undefined && typeof record.thinking !== "string")
+    || (record.cwd !== undefined && typeof record.cwd !== "string")) {
     throw new Error(`Invalid or unsupported Pi tool policy for ${sessionPath}. Spawn a new helper with the intended restrictions.`);
   }
   const agent = typeof record.agent === "string" && record.agent.trim() ? record.agent.trim() : undefined;
@@ -75,5 +92,12 @@ export function readPiToolPolicy(sessionPath: string): PiToolPolicy {
     ...(typeof record.globalContext === "boolean" ? { globalContext: record.globalContext } : {}),
     ...(typeof record.inheritSkills === "boolean" ? { inheritSkills: record.inheritSkills } : {}),
     ...(typeof record.skills === "string" ? { skills: record.skills } : {}),
+    ...(typeof record.systemPromptPath === "string" ? { systemPromptPath: record.systemPromptPath } : {}),
+    ...(record.systemPromptMode === "replace" || record.systemPromptMode === "append"
+      ? { systemPromptMode: record.systemPromptMode }
+      : {}),
+    ...(typeof record.model === "string" ? { model: record.model } : {}),
+    ...(typeof record.thinking === "string" ? { thinking: record.thinking } : {}),
+    ...(typeof record.cwd === "string" ? { cwd: record.cwd } : {}),
   };
 }
