@@ -998,6 +998,19 @@ describe("subagent discovery", () => {
     });
   });
 
+  it("loads context and skill inheritance switches from frontmatter", async () => {
+    await withIsolatedAgentEnv(async ({ projectAgentsDir }) => {
+      writeAgentFile(
+        projectAgentsDir,
+        "context-switches-test-agent",
+        "name: context-switches-test-agent\nglobal-context: false\ninherit-skills: false",
+      );
+      const loaded = testApi.loadAgentDefaults("context-switches-test-agent");
+      assert.equal(loaded?.globalContext, false);
+      assert.equal(loaded?.inheritSkills, false);
+    });
+  });
+
   it("loads explicit interactive flag from frontmatter", async () => {
     await withIsolatedAgentEnv(async ({ projectAgentsDir }) => {
       writeAgentFile(
@@ -3297,6 +3310,21 @@ describe("tool policy agent identity", () => {
       const session = join(dir, "s.jsonl");
       writePiToolPolicy(session, { denyTools: ["bash"], toolAllowlist: null, agent: "scout" });
       assert.deepEqual(readPiToolPolicy(session), { denyTools: ["bash"], toolAllowlist: null, agent: "scout" });
+    });
+  });
+
+  it("round-trips context and skill inheritance policy", () => {
+    withTempDir((dir) => {
+      const session = join(dir, "s.jsonl");
+      const policy = {
+        denyTools: ["bash"],
+        toolAllowlist: null,
+        globalContext: false,
+        inheritSkills: false,
+        skills: "agent-skill",
+      };
+      writePiToolPolicy(session, policy);
+      assert.deepEqual(readPiToolPolicy(session), policy);
     });
   });
 

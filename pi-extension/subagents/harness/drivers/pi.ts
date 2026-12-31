@@ -1,5 +1,6 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import type {
   HarnessDriver,
   SubagentLaunchContext,
@@ -10,6 +11,56 @@ import { piDenyToolsAssignment } from "../../tool-policy.ts";
 import { getSubagentActivityFile } from "../../activity.ts";
 
 const SUBAGENT_CONTROL_TOOLS = ["caller_ping", "subagent_done"] as const;
+const PROJECT_CONTEXT_FILES = ["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"] as const;
+
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+export function buildPiProjectContextArgs(params: {
+  id: string;
+  cwd: string;
+  artifactDir: string;
+  agentDir?: string;
+  shellQuote: (s: string) => string;
+}): string[] {
+  const agentDir = canonicalPath(
+    params.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
+  );
+  const files: Array<{ path: string; content: string }> = [];
+  let directory = resolve(params.cwd);
+
+  while (true) {
+    // Skip only the agent directory itself; project directories below it still count.
+    if (canonicalPath(directory) !== agentDir) {
+      for (const name of PROJECT_CONTEXT_FILES) {
+        const path = join(directory, name);
+        if (existsSync(path)) {
+          files.push({ path, content: readFileSync(path, "utf8") });
+          break;
+        }
+      }
+    }
+
+    const parent = dirname(directory);
+    if (parent === directory) break;
+    directory = parent;
+  }
+
+  if (files.length === 0) return [];
+  files.reverse();
+  const contextPath = join(params.artifactDir, "context", `${params.id}-project-context.md`);
+  mkdirSync(dirname(contextPath), { recursive: true });
+  const content = files
+    .map(({ path, content }) => `## ${path}\n\n${content}`)
+    .join("\n\n");
+  writeFileSync(contextPath, content, "utf8");
+  return ["--append-system-prompt", params.shellQuote(contextPath)];
+}
 
 export function buildSubagentToolAllowlist(effectiveTools?: string): string | null {
   const requested = (effectiveTools ?? "")
@@ -77,6 +128,8 @@ export class PiHarnessDriver implements HarnessDriver {
       effectiveThinking,
       artifactDir,
       subagentSessionFile,
+      parentSessionId,
+      childCwd,
       effectiveCwd,
       localAgentDir,
       effectiveAutoExit,
@@ -93,6 +146,7 @@ export class PiHarnessDriver implements HarnessDriver {
     } = context;
 
     const toolAllowlist = buildSubagentToolAllowlist(params.tools ?? agentDefs?.tools);
+    const effectiveSkills = params.skills ?? agentDefs?.skills;
     const parts = buildPiSessionArgs(subagentSessionFile, subagentsDir, toolAllowlist, shellQuote);
     parts.push("--name", shellQuote(params.name.trim() || "subagent"));
 
@@ -101,6 +155,20 @@ export class PiHarnessDriver implements HarnessDriver {
     }
     if (effectiveThinking) {
       parts.push("--thinking", shellQuote(effectiveThinking));
+    }
+
+    if (agentDefs?.globalContext === false) {
+      parts.push("--no-context-files");
+      parts.push(...buildPiProjectContextArgs({
+        id: params.id,
+        cwd: childCwd ?? effectiveCwd ?? process.cwd(),
+        artifactDir,
+        agentDir: localAgentDir && existsSync(localAgentDir) ? localAgentDir : undefined,
+        shellQuote,
+      }));
+    }
+    if (agentDefs?.inheritSkills === false && !effectiveSkills?.trim()) {
+      parts.push("--no-skills");
     }
 
     const directPrompt = taskDelivery === "direct" && params.systemPrompt?.trim();
@@ -127,6 +195,9 @@ export class PiHarnessDriver implements HarnessDriver {
     }
 
     envParts.push(piDenyToolsAssignment(denySet ?? [], shellQuote));
+    if (parentSessionId) {
+      envParts.push(`PI_SUBAGENT_PARENT_SESSION=${shellQuote(parentSessionId)}`);
+    }
     envParts.push(`PI_SUBAGENT_NAME=${shellQuote(params.name)}`);
     if (params.agent) {
       envParts.push(`PI_SUBAGENT_AGENT=${shellQuote(params.agent)}`);
@@ -162,7 +233,6 @@ export class PiHarnessDriver implements HarnessDriver {
       taskArg = `@${artifactPath}`;
     }
 
-    const effectiveSkills = params.skills ?? agentDefs?.skills;
     const promptArgs = buildPiPromptArgs({
       effectiveSkills,
       taskDelivery,
@@ -181,6 +251,9 @@ export class PiHarnessDriver implements HarnessDriver {
       piToolPolicy: {
         denyTools: [...(denySet ?? [])],
         toolAllowlist,
+        ...(agentDefs?.globalContext === false ? { globalContext: false } : {}),
+        ...(agentDefs?.inheritSkills === false ? { inheritSkills: false } : {}),
+        ...(agentDefs?.inheritSkills === false && effectiveSkills != null ? { skills: effectiveSkills } : {}),
         ...(params.agent ? { agent: params.agent } : {}),
       },
       sessionFile: subagentSessionFile,
