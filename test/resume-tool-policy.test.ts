@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
@@ -49,6 +49,8 @@ set -eu
 printf '%s\\n' "\${PI_DENY_TOOLS-}" >> "$POLICY_LOG"
 printf '%s\\n' "$PI_SUBAGENT_SESSION" >> "$POLICY_LOG.sessions"
 printf '%s\\n' "\${PI_SUBAGENT_AGENT-}" >> "$POLICY_LOG.agents"
+echo "\${PI_SUBAGENT_PARENT_SESSION-}" >> "$POLICY_LOG.parents"
+printf '%s\\n' "$@" >> "$POLICY_LOG.args"
 allowlist=default
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --tools ]; then allowlist=$2; break; fi
@@ -60,8 +62,10 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
 
   const definitions = join(agentDir, "agents");
   mkdirSync(definitions, { recursive: true });
+  const physicalRoot = realpathSync(root);
+  const physicalAgentDir = realpathSync(agentDir);
   const agent = join(definitions, "policy-fixture.md");
-  writeFileSync(agent, "---\nname: policy-fixture\nsession-mode: lineage-only\ntools: read\ndeny-tools: fixture_read, fixture_write\n---\n");
+  writeFileSync(agent, "---\nname: policy-fixture\nsession-mode: lineage-only\ntools: read\ndeny-tools: fixture_read, fixture_write\nglobal-context: false\ninherit-skills: false\n---\n");
   const parent = join(root, "parent.jsonl");
   writeFileSync(parent, '{"type":"session","version":3,"id":"parent"}\n');
   const ctx = {
@@ -83,14 +87,14 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
   const first = await call("subagent", { name: "First", agent: "policy-fixture", task: "fixture" });
   const sessionPath = first.details.sessionFile;
   assert.ok(sessionPath);
-  assert.ok(sessionPath.startsWith(`${agentDir}/sessions/`), "spawn returns the physical session path");
+  assert.ok(sessionPath.startsWith(`${physicalAgentDir}/sessions/`), "spawn returns the physical session path");
   assert.match(readFileSync(`${observed}.run`, "utf8").trim(), /^__SUBAGENT_DONE_[0-9a-f]{12}_0__$/);
-  const override = await call("subagent", { name: "Override", agent: "policy-fixture", tools: "bash", task: "fixture" });
+  const override = await call("subagent", { name: "Override", agent: "policy-fixture", tools: "bash", skills: "fixture-skill", task: "fixture" });
   rmSync(agent);
   shutdown();
   tools.clear();
   register(api as any);
-  for (const path of [sessionPath, relative(root, sessionPath), join(alias, relative(agentDir, sessionPath))]) {
+  for (const path of [sessionPath, relative(physicalRoot, sessionPath), join(alias, relative(physicalAgentDir, sessionPath))]) {
     const resumed = await call("subagent_resume", { name: "Renamed", sessionPath: path });
     assert.equal(resumed.details.status, "started");
   }
@@ -137,4 +141,10 @@ printf '{"type":"done"}' > "$PI_SUBAGENT_SESSION.exit"
   const agents = readFileSync(`${observed}.agents`, "utf8").split("\n").slice(0, -1);
   const named = "policy-fixture";
   assert.deepEqual(agents, [named, named, named, named, named, named, "", "", named]);
+
+  const parents = readFileSync(`${observed}.parents`, "utf8").trimEnd().split("\n");
+  assert.deepEqual(parents, Array(9).fill("parent"));
+  const args = readFileSync(`${observed}.args`, "utf8").split("\n");
+  assert.equal(args.filter(arg => arg === "--no-context-files").length, 7);
+  assert.equal(args.filter(arg => arg === "--no-skills").length, 5);
 });

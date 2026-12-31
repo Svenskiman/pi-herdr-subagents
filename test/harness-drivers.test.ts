@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { mkdtempSync, writeFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, statSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -138,6 +138,68 @@ describe("Pi Harness Driver", () => {
     assert.ok(built.command.includes("--model 'anthropic/claude-sonnet-4-5'"));
     assert.ok(built.command.includes("--thinking 'high'"));
     assert.ok(built.command.includes("echo '__SUBAGENT_DONE_'$?'__'"));
+  });
+
+  it("forwards the parent session id", () => {
+    const built = driver.buildCommand(createMockLaunchContext({ parentSessionId: "parent-123" }));
+    assert.ok(built.command.includes("PI_SUBAGENT_PARENT_SESSION='parent-123'"), built.command);
+  });
+
+  it("leaves context and skill discovery unchanged by default", () => {
+    const command = driver.buildCommand(createMockLaunchContext()).command;
+    assert.ok(!command.includes("--no-context-files"), command);
+    assert.ok(!command.includes("--no-skills"), command);
+    assert.ok(!command.includes("PI_SUBAGENT_PARENT_SESSION"), command);
+  });
+
+  it("scopes project context and excludes the Pi agent directory", withTempDir((dir) => {
+    const agentDir = join(dir, "project", ".pi", "agent");
+    const childCwd = join(agentDir, "child");
+    mkdirSync(childCwd, { recursive: true });
+    writeFileSync(join(dir, "AGENTS.md"), "outer context");
+    writeFileSync(join(dir, "project", "AGENTS.md"), "ignored context");
+    writeFileSync(join(dir, "project", "AGENTS.override.md"), "inner context");
+    writeFileSync(join(agentDir, "AGENTS.md"), "agent context");
+    const artifactDir = join(dir, "artifacts");
+    const built = driver.buildCommand(createMockLaunchContext({
+      artifactDir,
+      effectiveCwd: childCwd,
+      childCwd,
+      localAgentDir: agentDir,
+      agentDefs: { name: "worker", globalContext: false },
+    }));
+
+    assert.ok(built.command.includes("--no-context-files"), built.command);
+    const contextPath = join(artifactDir, "context", "abc12345-project-context.md");
+    assert.ok(built.command.includes(`--append-system-prompt '${contextPath}'`), built.command);
+    const content = readFileSync(contextPath, "utf8");
+    assert.ok(content.includes(`## ${join(dir, "AGENTS.md")}`), content);
+    assert.ok(content.includes(`## ${join(dir, "project", "AGENTS.override.md")}`), content);
+    assert.ok(content.indexOf("outer context") < content.indexOf("inner context"), content);
+    assert.ok(!content.includes("ignored context"), content);
+    assert.ok(!content.includes("agent context"), content);
+    assert.equal(built.piToolPolicy?.globalContext, false);
+  }));
+
+  it("disables skill inheritance unless skills are explicit", () => {
+    const withoutSkills = driver.buildCommand(createMockLaunchContext({
+      agentDefs: { name: "worker", inheritSkills: false },
+    }));
+    assert.ok(withoutSkills.command.includes("--no-skills"), withoutSkills.command);
+    assert.equal(withoutSkills.piToolPolicy?.inheritSkills, false);
+
+    const withAgentSkills = driver.buildCommand(createMockLaunchContext({
+      agentDefs: { name: "worker", inheritSkills: false, skills: "agent-skill" },
+    }));
+    assert.ok(!withAgentSkills.command.includes("--no-skills"), withAgentSkills.command);
+    assert.equal(withAgentSkills.piToolPolicy?.skills, "agent-skill");
+
+    const withSpawnSkills = driver.buildCommand(createMockLaunchContext({
+      params: { id: "abc12345", name: "worker", task: "t", skills: "spawn-skill" },
+      agentDefs: { name: "worker", inheritSkills: false },
+    }));
+    assert.ok(!withSpawnSkills.command.includes("--no-skills"), withSpawnSkills.command);
+    assert.equal(withSpawnSkills.piToolPolicy?.skills, "spawn-skill");
   });
 
   it("names a Pi session with a fallback when the display name is blank", () => {

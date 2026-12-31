@@ -7,6 +7,10 @@ export interface PiToolPolicy {
   toolAllowlist: string | null;
   /** Named agent the session was spawned as; restored on resume. Optional for older records. */
   agent?: string;
+  globalContext?: boolean;
+  inheritSkills?: boolean;
+  /** Skills explicitly supplied to the original launch, when inheritance was disabled. */
+  skills?: string;
 }
 
 function validToolName(value: unknown): value is string {
@@ -39,6 +43,9 @@ export function readPiToolPolicy(sessionPath: string): PiToolPolicy {
     denyTools?: unknown;
     toolAllowlist?: unknown;
     agent?: unknown;
+    globalContext?: unknown;
+    inheritSkills?: unknown;
+    skills?: unknown;
   } | null;
   try {
     record = JSON.parse(readFileSync(recordPath, "utf8"));
@@ -54,9 +61,19 @@ export function readPiToolPolicy(sessionPath: string): PiToolPolicy {
   const toolAllowlist = record?.toolAllowlist;
   if (record?.version !== VERSION || record.sessionPath !== sessionPath
     || !Array.isArray(denyTools) || !denyTools.every(validToolName)
-    || (toolAllowlist !== null && (typeof toolAllowlist !== "string" || !toolAllowlist.split(",").every(validToolName)))) {
+    || (toolAllowlist !== null && (typeof toolAllowlist !== "string" || !toolAllowlist.split(",").every(validToolName)))
+    || (record.globalContext !== undefined && typeof record.globalContext !== "boolean")
+    || (record.inheritSkills !== undefined && typeof record.inheritSkills !== "boolean")
+    || (record.skills !== undefined && typeof record.skills !== "string")) {
     throw new Error(`Invalid or unsupported Pi tool policy for ${sessionPath}. Spawn a new helper with the intended restrictions.`);
   }
   const agent = typeof record.agent === "string" && record.agent.trim() ? record.agent.trim() : undefined;
-  return { denyTools, toolAllowlist, ...(agent ? { agent } : {}) };
+  return {
+    denyTools,
+    toolAllowlist,
+    ...(agent ? { agent } : {}),
+    ...(typeof record.globalContext === "boolean" ? { globalContext: record.globalContext } : {}),
+    ...(typeof record.inheritSkills === "boolean" ? { inheritSkills: record.inheritSkills } : {}),
+    ...(typeof record.skills === "string" ? { skills: record.skills } : {}),
+  };
 }

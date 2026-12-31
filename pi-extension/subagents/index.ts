@@ -41,6 +41,7 @@ import {
   buildPiSessionArgs,
   buildSubagentToolAllowlist,
   buildPiPromptArgs,
+  buildPiProjectContextArgs,
   combineSubagentIdentity,
 } from "./harness/index.ts";
 import { resolveModelDefault, type ModelConfig } from "./model-config.ts";
@@ -185,6 +186,8 @@ interface AgentDefaults {
   model?: string;
   tools?: string;
   skills?: string;
+  globalContext?: boolean;
+  inheritSkills?: boolean;
   thinking?: string;
   denyTools?: string;
   spawning?: boolean;
@@ -310,6 +313,8 @@ function parseAgentDefinition(content: string, fallbackName: string): AgentDefin
           ? "append"
           : undefined,
     skills: getFrontmatterValue(frontmatter, "skill") ?? getFrontmatterValue(frontmatter, "skills"),
+    globalContext: parseOptionalBoolean(getFrontmatterValue(frontmatter, "global-context")),
+    inheritSkills: parseOptionalBoolean(getFrontmatterValue(frontmatter, "inherit-skills")),
     thinking: getFrontmatterValue(frontmatter, "thinking"),
     denyTools: getFrontmatterValue(frontmatter, "deny-tools"),
     spawning: parseOptionalBoolean(getFrontmatterValue(frontmatter, "spawning")),
@@ -1214,6 +1219,8 @@ async function launchSubagent(
     artifactDir,
     sessionDir,
     subagentSessionFile,
+    parentSessionId: sessionId,
+    childCwd: targetCwdForSession,
     effectiveCwd,
     localAgentDir,
     effectiveAutoExit,
@@ -1953,6 +1960,19 @@ export default function subagentsExtension(pi: ExtensionAPI) {
         const activityFile = getSubagentActivityFile(artifactDir, id);
         mkdirSync(dirname(activityFile), { recursive: true });
 
+        if (policy.globalContext === false) {
+          parts.push("--no-context-files");
+          parts.push(...buildPiProjectContextArgs({
+            id,
+            cwd: ctx.cwd,
+            artifactDir,
+            shellQuote,
+          }));
+        }
+        if (policy.inheritSkills === false && !policy.skills?.trim()) {
+          parts.push("--no-skills");
+        }
+
         let resumeMsgFile: string | undefined;
         if (params.message) {
           const msgTimestamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -1977,6 +1997,7 @@ export default function subagentsExtension(pi: ExtensionAPI) {
           resumeEnvParts.push(`PI_CODING_AGENT_DIR=${shellQuote(process.env.PI_CODING_AGENT_DIR)}`);
         }
         resumeEnvParts.push(piDenyToolsAssignment(childDeniedTools(policy.denyTools), shellQuote));
+        resumeEnvParts.push(`PI_SUBAGENT_PARENT_SESSION=${shellQuote(sessionId)}`);
         resumeEnvParts.push(`PI_SUBAGENT_NAME=${shellQuote(name)}`);
         resumeEnvParts.push(`PI_SUBAGENT_SESSION=${shellQuote(sessionPath)}`);
         resumeEnvParts.push(`PI_SUBAGENT_ID=${shellQuote(id)}`);

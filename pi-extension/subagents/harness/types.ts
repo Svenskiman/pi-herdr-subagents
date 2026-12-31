@@ -22,6 +22,8 @@ export interface AgentDefinition {
   thinking?: string;
   tools?: string;
   skills?: string;
+  globalContext?: boolean;
+  inheritSkills?: boolean;
   sessionMode?: string;
   systemPromptMode?: string;
   interactive?: boolean;
@@ -41,6 +43,8 @@ export interface SubagentLaunchContext {
   artifactDir: string;
   sessionDir: string;
   subagentSessionFile: string;
+  parentSessionId?: string;
+  childCwd?: string;
   effectiveCwd: string;
   localAgentDir?: string;
   effectiveAutoExit: boolean;
